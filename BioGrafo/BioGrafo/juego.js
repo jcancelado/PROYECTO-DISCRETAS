@@ -179,7 +179,7 @@ const MotorMatematico = {
   },
 
   /**
-   * 5. Calcula el número cromático exacto χ(G) (1, 2, 3 o 4) mediante
+   * 5. Calcula el número cromático exacto χ(G) mediante
    *    verificación bipartita y backtracking exacto.
    */
   calcularNumeroCromatico(G) {
@@ -187,7 +187,7 @@ const MotorMatematico = {
     if (G.edges.length === 0) return 1;
     if (this.esBipartito(G).bipartito) return 2;
 
-    // Verificar si es 3-coloreable por backtracking exacto
+    // Se prueban los colores en orden de aparición para evitar permutaciones equivalentes.
     const adj = this.construirAdyacencia(G);
     const orden = [...G.nodes]
       .map(n => n.id)
@@ -195,27 +195,29 @@ const MotorMatematico = {
 
     const puedeKColorear = (k) => {
       const asign = new Map();
-      const bt = (idx) => {
+      const bt = (idx, maxColor) => {
         if (idx === orden.length) return true;
         const u = orden[idx];
         const usados = new Set();
         for (const nb of adj.get(u)) {
           if (asign.has(nb)) usados.add(asign.get(nb));
         }
-        for (let c = 1; c <= k; c++) {
+        for (let c = 1; c <= Math.min(k, maxColor + 1); c++) {
           if (!usados.has(c)) {
             asign.set(u, c);
-            if (bt(idx + 1)) return true;
+            if (bt(idx + 1, Math.max(maxColor, c))) return true;
             asign.delete(u);
           }
         }
         return false;
       };
-      return bt(0);
+      return bt(0, 0);
     };
 
-    if (puedeKColorear(3)) return 3;
-    return 4;
+    for (let k = 3; k < orden.length; k++) {
+      if (puedeKColorear(k)) return k;
+    }
+    return orden.length;
   },
 
   /**
@@ -287,6 +289,7 @@ const MotorMatematico = {
   };
 
   const GAME_MODES = {
+    season: { name: 'Temporada crítica', maxTurns: 8, startEnergy: 42, lab: false },
     brisa: { name: 'Brisa Suave', maxTurns: 6, startEnergy: 55, lab: false },
     tormenta: { name: 'Tormenta Corporativa', maxTurns: 8, startEnergy: 45, lab: false },
     lab: { name: 'Laboratorio / Demo Video', maxTurns: 99, startEnergy: 999, lab: true }
@@ -294,7 +297,7 @@ const MotorMatematico = {
 
   const state = {
     plantKey: 'roble',
-    modeKey: 'brisa',
+    modeKey: 'season',
     turn: 1,
     maxTurns: 6,
     health: 100,
@@ -332,7 +335,8 @@ const MotorMatematico = {
     // Previsualización de injerto y amenaza de viento
     previewEval: null,
     lastEval: null,
-    windTargetEdge: null, // { u, v }
+    windTargets: [],
+    beforeCultivation: null,
 
     // Animaciones
     particles: [],
@@ -520,27 +524,91 @@ const MotorMatematico = {
       setTool('color1');
     }
 
+    if (state.beforeCultivation && !state.tool.startsWith('color')) setTool('color1');
     updateSidebar();
   }
 
-  function pickNextWindTarget() {
-    // Preferir una arista del árbol base que no sea directamente T-R1 si hay otras
-    const candidates = state.edges.filter(e => !e.isGraft);
-    if (candidates.length === 0) {
-      state.windTargetEdge = null;
-      return;
-    }
-    // Priorizar puentes para que el jugador tenga un objetivo táctico claro
-    const bridgeCands = candidates.filter(e => state.analysis.puenteKeys.has(edgeKey(e.u, e.v)));
-    const pool = bridgeCands.length > 0 ? bridgeCands : candidates;
-    const chosen = pool[Math.floor(Math.random() * pool.length)];
-    state.windTargetEdge = { u: chosen.u, v: chosen.v };
+  const calendar = ['Brisa', 'Doble', 'Sequía', 'Brisa', 'Doble', 'Sequía', 'Sequía', 'Doble'];
+
+  function seasonal() {
+    return state.modeKey === 'season';
   }
 
-  // -----------------------------------------------------------------------
-  // ACTUALIZACIÓN DE INTERFAZ
-  // -----------------------------------------------------------------------
+  function weather() {
+    return seasonal() ? calendar[state.turn - 1] : 'Brisa';
+  }
+
+  function production() {
+    return (state.nodes.length - 1) * (weather() === 'Sequía' ? 1 : 4);
+  }
+
+  function pickNextWindTarget() {
+    const pool = state.edges.filter(e => !e.isGraft);
+    const bridges = pool.filter(e => state.analysis.puenteKeys.has(edgeKey(e.u, e.v)));
+    const count = weather() === 'Doble' ? 2 : 1;
+    state.windTargets = [];
+    while (state.windTargets.length < count && pool.length) {
+      const candidates = bridges.length ? bridges : pool;
+      const chosen = candidates[Math.floor(Math.random() * candidates.length)];
+      state.windTargets.push(chosen);
+      pool.splice(pool.indexOf(chosen), 1);
+      if (bridges.length) bridges.splice(bridges.indexOf(chosen), 1);
+    }
+  }
+
+  function saveCultivation() {
+    if (!seasonal()) return;
+    const {nodes, edges, baseTreeEdges, energy, nextLeafNum, nextRootNum, lastEval} = state;
+    state.beforeCultivation = {
+      nodes: nodes.slice(), edges: edges.slice(), baseTreeEdges: baseTreeEdges.slice(),
+      energy, nextLeafNum, nextRootNum, lastEval
+    };
+  }
+
+  document.getElementById('undoCultivation').addEventListener('click', () => {
+    if (state.ended || !state.beforeCultivation) return;
+    Object.assign(state, state.beforeCultivation);
+    state.beforeCultivation = null;
+    state.colores = Object.fromEntries(state.nodes.map(n => [n.id, state.colores[n.id]]));
+    state.pulseEffects = [];
+    setTool('color1');
+    recalculateMath();
+    addLog('Acción de cultivo deshecha. Recuperaste la energía invertida.');
+  });
+
+  function updateSeason() {
+    const active = seasonal();
+    document.getElementById('seasonBar').hidden = !active;
+    document.getElementById('seasonGoals').hidden = !active;
+    const spent = Boolean(state.beforeCultivation);
+    for (const id of ['toolGraft', 'toolGrow', 'toolPrune']) {
+      document.getElementById(id).disabled = active && spent;
+    }
+    if (!active) return;
+    document.getElementById('undoCultivation').disabled = !spent;
+    document.getElementById('actionsLeft').textContent = spent ? 'Cultivo usado · puedes pintar' : '1 acción de cultivo · pintura libre';
+    document.getElementById('timeline').innerHTML = calendar.map((name, i) => {
+      const status = i + 1 === state.turn ? 'current' : i + 1 < state.turn ? 'past' : '';
+      return `<span class="${status}">${i + 1} · ${name}</span>`;
+    }).join('');
+    const forecast = {
+      Brisa: 'Una rama amenazada.',
+      Doble: 'Dos ramas amenazadas. Un ciclo puede salvar ambas.',
+      Sequía: 'Una rama amenazada. Cada tejido produce solo 1 de energía.'
+    };
+    document.getElementById('weatherText').textContent = forecast[weather()];
+    const goals = [
+      [state.nodes.length >= 8, state.nodes.length + ' vértices · mínimo 8'],
+      [state.analysis.puentes.length <= 2, state.analysis.puentes.length + ' puentes · máximo 2'],
+      [state.analysis.proper.valida, 'Defensa propia']
+    ];
+    document.getElementById('goalList').innerHTML = goals.map(([met, label]) =>
+      `<li class="${met ? 'met' : ''}">${met ? '✓' : '○'} ${label}</li>`
+    ).join('');
+  }
+
   function updateSidebar() {
+    updateSeason();
     const isLab = GAME_MODES[state.modeKey].lab;
     ui.turn.textContent = state.turn;
     ui.maxTurns.textContent = isLab ? '∞' : state.maxTurns;
@@ -554,7 +622,7 @@ const MotorMatematico = {
     ui.barEnergy.style.width = isLab ? '100%' : `${Math.max(0, Math.min(100, (state.energy / 80) * 100))}%`;
 
     // Pronóstico de energía del próximo turno
-    const prod = Math.max(0, (state.nodes.length - 1) * 4);
+    const prod = production();
     const synthCost = state.analysis.chi <= 2 ? 10 : 28;
     const net = prod - synthCost;
     ui.forecastProd.textContent = `+${prod}⚡ prod.`;
@@ -563,13 +631,13 @@ const MotorMatematico = {
     ui.forecastNet.style.color = net >= 0 ? '#15803d' : '#dc2626';
 
     // Objetivo del viento
-    if (state.windTargetEdge) {
-      const isBridge = state.analysis.puenteKeys.has(edgeKey(state.windTargetEdge.u, state.windTargetEdge.v));
-      ui.windBadge.textContent = `🎯 Viento: (${state.windTargetEdge.u},${state.windTargetEdge.v}) ${isBridge ? 'Puente' : 'Protegida ✓'}`;
-      ui.windBadge.className = `badge ${isBridge ? 'warn' : 'ok'}`;
-    } else {
-      ui.windBadge.textContent = '🎯 Viento: —';
-    }
+    const targets = state.windTargets.map(({u,v}) => {
+      const exposed = state.analysis.puenteKeys.has(edgeKey(u,v));
+      return `${u}–${v} ${exposed ? 'en riesgo' : 'a salvo'}`;
+    });
+    const exposed = state.windTargets.some(e => state.analysis.puenteKeys.has(edgeKey(e.u,e.v)));
+    ui.windBadge.textContent = targets.join(' · ') || 'Sin viento';
+    ui.windBadge.className = exposed ? 'badge warn' : 'badge ok';
 
     // Métricas formales
     const V = state.nodes.length;
@@ -615,8 +683,8 @@ const MotorMatematico = {
       return;
     }
     const statusHtml = ev.esBipartitoNuevo
-      ? `<span class="badge ok">Mantiene Bipartito · χ = ${ev.chiNuevo} ✓</span>`
-      : `<span class="badge bad">Rompe Bipartición · χ = ${ev.chiNuevo} ⚠</span>`;
+      ? `<span class="badge ok">Grafo bipartito · χ = ${ev.chiNuevo} ✓</span>`
+      : `<span class="badge bad">Grafo no bipartito · χ = ${ev.chiNuevo} ⚠</span>`;
 
     ui.theoremInspector.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
@@ -680,9 +748,11 @@ const MotorMatematico = {
     const T = { nodes: state.nodes, edges: state.baseTreeEdges };
     const ev = MotorMatematico.evaluarInjerto(G, T, u, v);
 
+    saveCultivation();
     if (!isLab) state.energy -= 12;
     state.edges.push({ u, v, isGraft: true });
     state.lastEval = ev;
+    ui.modeBannerText.textContent = "Elige dos vértices no adyacentes para hacer otro injerto.";
     state.graftSourceId = null;
     state.previewEval = null;
     ui.graftTooltip.classList.remove('visible');
@@ -696,7 +766,10 @@ const MotorMatematico = {
     if (ev.esBipartitoNuevo) {
       addLog(`🔗 Injerto (${u},${v}) exitoso: d_T=${ev.distanciaT} (impar) → ciclo par L=${ev.longitudCiclo}. Mantiene χ(G)=2.`, 'ok');
     } else {
-      addLog(`⚠️ Injerto (${u},${v}) creó ciclo impar (L=${ev.longitudCiclo})! χ(G) sube a ${ev.chiNuevo}. Costo de síntesis aumenta a 28⚡.`, 'warn');
+      const consejo = ev.chiNuevo > 3
+        ? 'Poda injertos para poder usar los tres fungicidas disponibles.'
+        : 'Usa el tercer fungicida o poda el injerto que causa el conflicto.';
+      addLog(`Injerto (${u}, ${v}). Ciclo fundamental de longitud ${ev.longitudCiclo}. χ(G) = ${ev.chiNuevo}. ${consejo}`, 'warn');
     }
 
     recalculateMath();
@@ -739,6 +812,7 @@ const MotorMatematico = {
       }
     }
 
+    saveCultivation();
     if (!isLab) state.energy -= 10;
     const newId = zone === 'canopy' ? `H${state.nextLeafNum++}` : `R${state.nextRootNum++}`;
     state.nodes.push({ id: newId, zone, nx: best.nx, ny: best.ny });
@@ -762,8 +836,10 @@ const MotorMatematico = {
       showToast('Necesitas 8⚡ energía para podar un injerto.');
       return;
     }
+    saveCultivation();
     if (!isLab) state.energy -= 8;
     state.edges.splice(edgeIdx, 1);
+    state.lastEval = null;
     addLog(`✂️ Injerto (${e.u},${e.v}) podado. Recalculando bipartición y χ(G)...`, '');
     recalculateMath();
   }
@@ -775,6 +851,9 @@ const MotorMatematico = {
     if (state.ended) return;
     const isLab = GAME_MODES[state.modeKey].lab;
 
+    state.beforeCultivation = null;
+    state.lastEval = null;
+    setTool("color1");
     // PASO 1: Validación de Coloración Propia
     const pr = state.analysis.proper;
     let dmgFungi = 0;
@@ -791,7 +870,7 @@ const MotorMatematico = {
     }
 
     // PASO 2: Síntesis química según χ(G) + producción
-    const prod = Math.max(0, (state.nodes.length - 1) * 4);
+    const prod = production();
     const synthCost = state.analysis.chi <= 2 ? 10 : 28;
     if (!isLab) {
       state.energy = state.energy + prod - synthCost;
@@ -802,8 +881,9 @@ const MotorMatematico = {
 
     // PASO 3: Ráfaga de viento sobre la arista objetivo
     spawnWindParticles();
-    if (state.windTargetEdge) {
-      const { u, v } = state.windTargetEdge;
+    for (const {u, v} of state.windTargets) {
+      // El primer corte puede llevarse también la segunda rama.
+      if (!hasEdge(u, v)) continue;
       const key = edgeKey(u, v);
       const isBridge = state.analysis.puenteKeys.has(key);
 
@@ -859,6 +939,16 @@ const MotorMatematico = {
         return;
       }
       if (state.turn >= state.maxTurns) {
+        if (seasonal()) {
+          const missing = [];
+          if (state.nodes.length < 8) missing.push('quedaron menos de 8 vértices');
+          if (state.analysis.puentes.length > 2) missing.push('quedaron más de 2 puentes');
+          if (!state.analysis.proper.valida) missing.push('la defensa está incompleta o en conflicto');
+          finishGame(!missing.length, missing.length
+            ? 'Terminaste la temporada, pero ' + missing.join(' y ') + '.'
+            : 'Resististe las ocho jornadas con una defensa propia y una red de ramas protegida.');
+          return;
+        }
         const bonus = state.analysis.chi <= 2 && state.analysis.proper.valida
           ? ' ¡Excelente! Terminaste con χ(G) = 2 (bipartito óptimo) y coloración propia válida.'
           : ' Sobreviviste el reto, aunque puedes optimizar la estructura manteniendo χ(G) = 2.';
@@ -875,7 +965,7 @@ const MotorMatematico = {
   function finishGame(victory, msg) {
     state.ended = true;
     document.getElementById('endEmoji').textContent = victory ? '🏆' : '🥀';
-    document.getElementById('endTitle').textContent = victory ? '¡Resistencia Bipartita Exitosa!' : 'Colapso del BioGrafo';
+    document.getElementById('endTitle').textContent = victory ? '¡La planta sobrevivió!' : 'Objetivo pendiente';
     document.getElementById('endMessage').textContent = msg;
     document.getElementById('endChi').textContent = state.analysis.chi;
     document.getElementById('endCycles').textContent = Math.max(0, state.edges.length - state.nodes.length + 1);
@@ -970,7 +1060,7 @@ const MotorMatematico = {
         previewPathKeys.add(edgeKey(p[i], p[i + 1]));
       }
     }
-    const windKey = state.windTargetEdge ? edgeKey(state.windTargetEdge.u, state.windTargetEdge.v) : null;
+    const windKeys = new Set(state.windTargets.map(e => edgeKey(e.u, e.v)));
 
     // 2) Dibujar Aristas
     state.edges.forEach((e, idx) => {
@@ -985,7 +1075,7 @@ const MotorMatematico = {
       const isOddCycle = oddCycleKeys.has(key);
       const isBridge = state.analysis.puenteKeys.has(key);
       const isPreviewPath = previewPathKeys.has(key);
-      const isWindTarget = windKey === key;
+      const isWindTarget = windKeys.has(key);
       const isHoverPrune = state.tool === 'prune' && e.isGraft && idx === state.hoveredEdgeIdx;
 
       ctx.save();
@@ -1271,7 +1361,7 @@ const MotorMatematico = {
           <div class="tt-mono">d_T(${evalRes.u},${evalRes.v}) = ${evalRes.distanciaT} (${evalRes.paridadDistancia})</div>
           <div class="tt-mono">Ciclo fundamental = ${evalRes.distanciaT} + 1</div>
           <span class="tt-badge ${evalRes.esBipartitoNuevo ? 'ok' : 'bad'}">
-            ${evalRes.esBipartitoNuevo ? 'χ = 2 (Bipartito ✓)' : `χ = ${evalRes.chiNuevo} (Ciclo Impar ⚠)`}
+            ${evalRes.esBipartitoNuevo ? 'χ = 2 (Bipartito ✓)' : `χ = ${evalRes.chiNuevo} (grafo no bipartito)`}
           </span>
         `;
         ui.graftTooltip.style.left = `${Math.min(canvas.clientWidth - 230, x + 16)}px`;
@@ -1293,6 +1383,10 @@ const MotorMatematico = {
     const x = ev.clientX - rect.left;
     const y = ev.clientY - rect.top;
 
+    if (seasonal() && state.beforeCultivation && !state.tool.startsWith('color')) {
+      showToast('Ya usaste tu acción. Puedes deshacerla o seguir pintando.');
+      return;
+    }
     if (state.tool === 'prune') {
       const idx = findGraftEdgeAt(x, y);
       if (idx !== -1) pruneGraftAt(idx);
@@ -1324,6 +1418,8 @@ const MotorMatematico = {
   // -----------------------------------------------------------------------
   function startGame() {
     const modeCfg = GAME_MODES[state.modeKey];
+    state.beforeCultivation = null;
+    state.windTargets = [];
     state.turn = 1;
     state.maxTurns = modeCfg.maxTurns;
     state.health = 100;
@@ -1346,6 +1442,7 @@ const MotorMatematico = {
     addLog(`🌱 ${PLANT_MODELS[state.plantKey].name} iniciado como árbol T (|V|=${state.nodes.length}, |E|=${state.edges.length}, χ=2). ¡Completa la 2-coloración y protege los puentes!`, 'ok');
 
     ui.configModal.classList.add('hidden');
+    resizeCanvas();
     ui.endModal.classList.add('hidden');
   }
 
@@ -1361,7 +1458,10 @@ const MotorMatematico = {
     });
   }
   bindOptionCards('optPlant', v => { state.plantKey = v; });
-  bindOptionCards('optMode', v => { state.modeKey = v; });
+  bindOptionCards('optMode', v => {
+    state.modeKey = v;
+    document.getElementById('seasonIntro').hidden = !seasonal();
+  });
 
   document.getElementById('btnStartGame').addEventListener('click', startGame);
   document.getElementById('btnOpenConfig').addEventListener('click', () => ui.configModal.classList.remove('hidden'));
@@ -1379,10 +1479,10 @@ const MotorMatematico = {
     const bip = MotorMatematico.esBipartito(G);
     if (bip.bipartito) {
       state.colores = { ...bip.particion };
-      addLog('✨ Auto-coloración BFS aplicada: 2-coloración propia óptima (χ = 2).', 'ok');
+      addLog('Coloración propia por BFS aplicada.', 'ok');
       recalculateMath();
     } else {
-      showToast('El grafo actual tiene un ciclo impar (no es 2-coloreable). Poda el injerto o usa Fungicida 3.');
+      showToast('Hay un ciclo impar. Revisa el número cromático y poda injertos si necesitas más de tres colores.');
     }
   });
 
@@ -1412,6 +1512,7 @@ const MotorMatematico = {
     recalculateMath();
     pickNextWindTarget();
     updateSidebar();
+    resizeCanvas();
     requestAnimationFrame(render);
   };
 })();

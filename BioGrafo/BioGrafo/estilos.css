@@ -877,3 +877,24 @@
 #endTitle { margin-bottom:8px; }
 #endMessage { font-size:0.88rem; color:var(--text-muted); line-height:1.5; margin-bottom:16px; }
 .resumen-final { grid-template-columns:repeat(3,1fr); margin-bottom:16px; }
+/* Temporada crítica */
+#optMode {grid-template-columns: repeat(4, minmax(0,1fr))}
+#optMode .o-name {font-size:16px}
+#seasonIntro {margin:12px 0 0;line-height:1.45;font-size:13px}
+#seasonBar {padding:10px 14px;background:#faf8ed;border-bottom:1px solid var(--border)}
+#timeline {display:grid;grid-template-columns:repeat(8,1fr);gap:4px}
+#timeline span {text-align:center;background:#ebeada;padding:7px 2px;font:600 12px var(--font-sans)}
+#timeline .current {background:#254b38;color:white}
+#timeline .past {color:#686c5e;text-decoration:line-through}
+.weatherLine {display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-top:7px;font-size:12px}
+#weatherText {flex:1;min-width:165px}
+#undoCultivation {background:transparent;color:#234833;border:1px solid #70836b;padding:5px 8px;border-radius:2px;cursor:pointer}
+#undoCultivation:disabled {opacity:.45;cursor:default}
+#goalList {list-style:none;line-height:1.6;font-size:13px;color:#864128}
+#goalList .met {color:#295739;font-weight:600}
+#seasonGoals {padding:12px 0}
+.card-title:has(#uiWindTargetBadge) {flex-wrap:wrap;gap:5px}
+#uiWindTargetBadge {white-space:normal}
+@media(max-width:780px){#timeline{grid-template-columns:repeat(4,1fr)}#optMode{grid-template-columns:repeat(2,1fr)}#optMode .opt-card{display:block}}
+@media(max-height:740px) and (min-width:961px){.cover{padding:14px 24px;min-height:120px}.cover h2{font-size:48px}.opt-card>.plate{height:60px}.section-lbl{margin-top:9px}.setup{padding-bottom:13px}.opt-card{padding:7px 9px}.toolbar{gap:6px}.app-shell{min-height:615px}html,body{overflow:auto}}
+
